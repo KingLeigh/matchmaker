@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Matchmaking Simulator & Solver</title>
+  <style>
+    :root { --bg:#0f172a; --card:#111827; --text:#e5e7eb; --muted:#94a3b8; --accent:#22c55e; --accent-2:#38bdf8; --danger:#ef4444; --warn:#f59e0b; --border:#1f2937; }
+    * { box-sizing: border-box; }
+    body { background: var(--bg); color: var(--text); font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 24px; }
+    h1,h2,h3 { margin: 0 0 8px; }
+    p { color: var(--muted); margin: 0 0 10px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin: 12px 0; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 6px; }
+    input[type="text"], input[type="number"] { background: #0b1220; color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; width: 100%; }
+    button { background: var(--accent-2); color: #0b1220; border: none; padding: 10px 14px; border-radius: 12px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+    button.danger { background: var(--danger); color: white; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .pill { display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #0b1220; border: 1px solid var(--border); color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    .muted { color: var(--muted); }
+    .ok { color: var(--accent); font-weight: 700; }
+    .bad { color: var(--danger); font-weight: 700; }
+    .warn { color: var(--warn); font-weight: 700; }
+    .spacer { height: 10px; }
+    .section-title { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .tiny { font-size: 12px; }
+    .chip { background:#0b1220; border:1px solid var(--border); border-radius:999px; padding:4px 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Matchmaking Simulator & Solver</h1>
+    <p>Enter your tournament structure below. This tool can both <strong>simulate</strong> random player rankings to estimate the chance of infeasibility and also <strong>solve</strong> the actual player-submitted rankings to produce matches. The solver enforces: each player appears in exactly two challenges (once HIGH, once LOW), in each challenge the HIGH player ranks that category better than the LOW player, no pair of players face each other twice, and (optionally) all categories are covered at least once.</p>
+
+    <!-- ===================== GLOBAL SETUP ===================== -->
+    <div class="card">
+      <div class="section-title">
+        <h2>1) Structure</h2>
+        <span class="pill" id="challengeCountBadge">Challenges: 0</span>
+      </div>
+      <div class="row">
+        <div style="flex:1 1 160px; max-width:220px;">
+          <label>Number of Players (N)</label>
+          <input id="numPlayers" type="number" min="2" value="8" />
+        </div>
+        <div class="spacer"></div>
+      </div>
+
+      <h3 style="margin-top:10px;">Categories</h3>
+      <p class="tiny">Add categories and how many challenges each should appear in. Total challenges may be <em>≥ N</em>. The solver will pick the best subset of exactly N challenges when there are more.</p>
+      <div id="categories" class="grid"></div>
+      <div class="row">
+        <button class="secondary" onclick="addCategory()">+ Add Category</button>
+        <button onclick="autoToAtLeastN()">Ensure ≥ N</button>
+        <span class="pill" id="categorySummary"></span>
+      </div>
+    </div>
+
+    <!-- ===================== SIMULATOR ===================== -->
+    <div class="card">
+      <div class="section-title">
+        <h2>2) Simulation (Random Rankings)</h2>
+        <span class="chip">Feasibility Estimator</span>
+      </div>
+      <div class="row">
+        <div style="flex:1 1 180px; max-width:240px;">
+          <label>Trials</label>
+          <input id="numTrials" type="number" min="10" value="1000" />
+        </div>
+        <div style="flex:1 1 180px; max-width:260px;">
+          <label>Random Seed (optional)</label>
+          <input id="randSeed" type="number" placeholder="e.g. 12345" />
+        </div>
+      </div>
+      <div class="row">
+        <button onclick="runSimulation()">Run Simulation</button>
+        <button class="secondary" onclick="cancelSim()" id="cancelSimBtn" disabled>Cancel</button>
+        <span id="simStatus" class="muted"></span>
+      </div>
+      <div id="simResult" class="tiny"></div>
+    </div>
+
+    <!-- ===================== REAL MATCHMAKING ===================== -->
+    <div class="card">
+      <div class="section-title">
+        <h2>3) Real Matchmaking (Player-Provided Ranks)</h2>
+        <span class="chip">Shared Solver Core</span>
+      </div>
+      <p class="tiny">Enter player names and their ranks (1..M) for each category. Each player's ranks must be a permutation of 1..M (unique, no repeats).</p>
+      <div class="row">
+        <button onclick="buildPlayerGrid()">Build / Refresh Player Grid</button>
+        <button class="secondary" onclick="randomizeRanks()">Randomize Ranks</button>
+        <span class="muted tiny">This will reflect the current categories & N.</span>
+      </div>
+      <div id="playerGridWrap" class="spacer"></div>
+      <div id="playerGrid"></div>
+
+      <div class="row" style="margin-top:10px; align-items:flex-end;">
+        <div style="flex:1 1 180px; max-width:260px;">
+          <label>Spacing Target (ideal rank gap)</label>
+          <input id="targetGap" type="number" min="1" value="2" />
+          <div class="tiny muted">Default ≈ ceil(M/2). Used only for <em>optimization</em>.</div>
+        </div>
+        <div style="flex:1 1 220px; max-width:260px;">
+          <label>Search Time Limit (ms)</label>
+          <input id="timeLimit" type="number" min="100" value="5000" />
+        </div>
+        <div style="flex:1 1 260px; max-width:320px;">
+          <label>Category Coverage Preference</label>
+          <div class="tiny muted">Favor solutions that include at least one of each category.</div>
+          <div class="row">
+            <label style="margin:0;"><input type="checkbox" id="coverSoft" checked> Favor cover-all categories</label>
+            <span class="tiny">Weight:</span>
+            <input id="coverWeight" type="number" min="0" value="10" style="max-width:100px;">
+          </div>
+          <label class="tiny"><input type="checkbox" id="coverHard"> Require at least one of each category (hard constraint)</label>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:8px;">
+        <button onclick="checkFeasibleFromGrid()">Check Feasible</button>
+        <button onclick="solveFromGrid()">Make Matches (optimize spacing)</button>
+        <span id="solveStatus" class="muted"></span>
+      </div>
+
+      <div id="solveOutput"></div>
+    </div>
+
+    <div class="card">
+      <h2>About</h2>
+      <p class="tiny">Both the simulator and the real matchmaker use the <strong>same solver core</strong>. The simulator just generates random valid rank permutations and checks feasibility; the matchmaker uses your provided ranks and, when possible, returns an assignment optimized toward a medium rank gap. <strong>Additionally, the solver ensures no pair of players meet twice, and it can favor or require coverage of all categories.</strong></p>
+    </div>
+  </div>
+
+  <script>
+    /* ==========================================================
+       Utilities
+    ========================================================== */
+    const $$ = sel => document.querySelector(sel);
+    const $$$ = sel => Array.from(document.querySelectorAll(sel));
+
+    function rng(seed) {
+      // Mulberry32
+      if (seed == null || seed === "") return Math.random;
+      let t = Number(seed) >>> 0;
+      return function() {
+        t += 0x6D2B79F5;
+        let r = Math.imul(t ^ t >>> 15, 1 | t);
+        r ^= r + Math.imul(r ^ r >>> 7, 61 | r);
+        return ((r ^ r >>> 14) >>> 0) / 4294967296;
+      }
+    }
+
+    function shuffle(arr, rand = Math.random) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    function setBadgeCounts() {
+      const N = +$$('#numPlayers').value;
+      const cats = readCategories();
+      const total = cats.reduce((s,c)=>s+c.count,0);
+      $$('#challengeCountBadge').textContent = `Challenges: ${total}`;
+      const status = total < N ? '❗ fewer than N (add more)' : (total === N ? '✓ equals N' : `✓ will choose best N of ${total}`);
+      $$('#categorySummary').textContent = cats.length ? `${cats.length} categories • ${total} challenges • ${status}` : 'No categories';
+      // Suggest default target gap ≈ ceil(M/2)
+      const M = cats.length || 1;
+      const suggested = Math.max(1, Math.ceil(M/2));
+      const tgt = $$('#targetGap');
+      if (tgt && !tgt.dataset.userTouched) { tgt.value = suggested; }
+    }
+
+    /* ==========================================================
+       Categories UI
+    ========================================================== */
+    function addCategory(name = '', count = 1) {
+      const wrap = $$('#categories');
+      const row = document.createElement('div');
+      row.className = 'card';
+      row.style.padding = '10px';
+      row.innerHTML = `
+        <div class="row">
+          <div style="flex:3 1 200px;">
+            <label>Name</label>
+            <input type="text" value="${name}" placeholder="Category name" />
+          </div>
+          <div style="flex:1 1 120px; max-width:140px;">
+            <label># Challenges</label>
+            <input type="number" min="1" value="${count}" />
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:8px;">
+            <button class="secondary" onclick="moveCat(this, -1)">▲</button>
+            <button class="secondary" onclick="moveCat(this, 1)">▼</button>
+            <button class="danger" onclick="this.closest('.card').remove(); setBadgeCounts();">Remove</button>
+          </div>
+        </div>`;
+      wrap.appendChild(row);
+      setBadgeCounts();
+    }
+
+    function moveCat(btn, dir) {
+      const row = btn.closest('.card');
+      const parent = row.parentElement;
+      const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
+      if (!sib) return;
+      if (dir < 0) parent.insertBefore(row, sib); else parent.insertBefore(sib, row);
+    }
+
+    function readCategories() {
+      const rows = $$$('#categories .card');
+      const cats = [];
+      for (const r of rows) {
+        const [nameEl, countEl] = r.querySelectorAll('input');
+        const name = (nameEl.value || '').trim();
+        const count = Math.max(1, +countEl.value || 1);
+        if (name) cats.push({ name, count });
+      }
+      return cats;
+    }
+
+    function autoToAtLeastN() {
+      const N = +$$('#numPlayers').value;
+      if ($$$('#categories .card').length === 0) { addCategory('Category 1', 1); }
+      let total = readCategories().reduce((s,c)=>s+c.count,0);
+      let i = 0;
+      while (total < N) {
+        const rows = $$$('#categories .card');
+        const r = rows[i % rows.length];
+        const cnt = r.querySelectorAll('input')[1];
+        cnt.value = (+cnt.value || 1) + 1;
+        total++;
+        i++;
+      }
+      setBadgeCounts();
+    }
+
+    $$('#numPlayers').addEventListener('input', setBadgeCounts);
+
+    /* ==========================================================
+       Core Model Helpers
+    ========================================================== */
+    function buildChallenges(cats) {
+      const arr = [];
+      for (const c of cats) for (let i = 0; i < c.count; i++) arr.push({ id: `${c.name}-${i+1}`, category: c.name });
+      return arr;
+    }
+
+    function isBitSet(mask, i) { return ((mask >>> i) & 1) === 1; }
+    function setBit(mask, i) { return mask | (1 << i); }
+
+    function popcount32(x){ x = x - ((x >>> 1) & 0x55555555); x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24; }
+
+    // Solver that may select a subset of challenges (best N of C>=N), with:
+    // - no repeat opponents
+    // - exact role quotas (each player HIGH once, LOW once)
+    // - spacing optimization
+    // - optional category coverage soft/hard preference
+    function solveMatchmaking(players, categories, challenges, { targetGap, timeLimitMs = 5000, costFn, selectN, coverPenaltyPerMissing = 0, requireCoverAll = false } = {}) {
+      const N = players.length;
+      const M = categories.length;
+      const C = challenges.length;
+      const need = selectN ?? N; // select exactly N challenges
+
+      if (C < need) return { ok:false, reason:`Need at least ${need} challenges; got ${C}.` };
+
+      // Validate ranks
+      for (const p of players) {
+        if (!p.ranks) return { ok:false, reason:`Missing ranks for player ${p.name}` };
+        for (const c of categories) if (typeof p.ranks[c] !== 'number') return { ok:false, reason:`Missing numeric rank for ${p.name} in ${c}` };
+      }
+
+      const _target = Number.isFinite(targetGap) ? targetGap : Math.max(1, Math.ceil(M/2));
+      const _cost = typeof costFn === 'function' ? costFn : (d) => { const x = d - _target; return x*x; };
+      const t0 = performance.now();
+
+      // Map category -> bit index for coverage tracking (limited to first 32 categories)
+      const catIndex = new Map(categories.map((c,i)=>[c,i]));
+
+      // Build candidate pairs per challenge
+      const chans = challenges.map((ch, idx) => {
+        const pairs = [];
+        for (let i=0;i<N;i++) for (let j=0;j<N;j++) if (i!==j) {
+          const rHi = players[i].ranks[ch.category];
+          const rLo = players[j].ranks[ch.category];
+          if (rHi < rLo) { const gap = Math.abs(rHi-rLo); pairs.push({hiIdx:i, loIdx:j, gap, cost:_cost(gap)}); }
+        }
+        pairs.sort((a,b)=> a.cost - b.cost || a.hiIdx - b.hiIdx || a.loIdx - b.loIdx);
+        return { id: ch.id, category: ch.category, catBit: (1 << (catIndex.get(ch.category) ?? 0)), pairs, idx };
+      });
+
+      const zeroes = chans.filter(ch=>ch.pairs.length===0).length;
+      if (C - zeroes < need) return { ok:false, reason: 'Too many challenges have no valid pairs.' };
+
+      // Order by MRV (fewest pairs)
+      const order = [...chans].map((ch,i)=>({i,len:ch.pairs.length})).sort((a,b)=>a.len-b.len).map(o=>o.i);
+
+      const memo = new Map();
+      const FULL = (1<<N) - 1;
+      const key = (k, hi, lo, sel, pairMaskStr, coverMask) => `${k}|${hi}|${lo}|${sel}|${pairMaskStr}|${coverMask}`;
+
+      // Unordered pair bit (BigInt) for opponent-reuse constraint
+      function pairBit(i, j) {
+        if (i > j) [i, j] = [j, i];
+        const idx = i * N + j; // up to N^2 bits; use BigInt
+        return 1n << BigInt(idx);
+      }
+
+      function dfs(k, usedHi, usedLo, selected, pairMask, coverMask) {
+        if (performance.now() - t0 > timeLimitMs) return { best: Infinity, timedOut:true };
+        const remaining = C - k;
+        const needMore = need - selected;
+        if (needMore === 0) {
+          if (!(usedHi === FULL && usedLo === FULL)) return { best: Infinity };
+          const coveredCount = popcount32(coverMask);
+          const missing = M - coveredCount;
+          if (requireCoverAll && missing > 0) return { best: Infinity };
+          const penalty = coverPenaltyPerMissing * missing;
+          return { best: penalty, picks: [] };
+        }
+        if (remaining < needMore) return { best: Infinity };
+
+        const memoKey = key(k, usedHi, usedLo, selected, pairMask.toString(), coverMask);
+        if (memo.has(memoKey)) return memo.get(memoKey);
+
+        let best = { best: Infinity };
+        const ch = chans[order[k]];
+
+        // Option 1: select this challenge (respect opponent uniqueness)
+        for (const pr of ch.pairs) {
+          if (((usedHi >>> pr.hiIdx) & 1) === 1) continue;
+          if (((usedLo >>> pr.loIdx) & 1) === 1) continue;
+          const bit = pairBit(pr.hiIdx, pr.loIdx);
+          if ((pairMask & bit) !== 0n) continue; // same opponents used already
+          const sub = dfs(k+1, setBit(usedHi, pr.hiIdx), setBit(usedLo, pr.loIdx), selected+1, pairMask | bit, coverMask | ch.catBit);
+          const total = sub.best === Infinity ? Infinity : pr.cost + sub.best;
+          if (total < best.best) {
+            best = { best: total, picks: sub.picks ? [{use:true, chIndex: ch.idx, pr}].concat(sub.picks) : [{use:true, chIndex: ch.idx, pr}] };
+          }
+        }
+
+        // Option 2: skip this challenge
+        if (remaining - 1 >= needMore) {
+          const subSkip = dfs(k+1, usedHi, usedLo, selected, pairMask, coverMask);
+          if (subSkip.best < best.best) {
+            best = { best: subSkip.best, picks: subSkip.picks ? [{use:false, chIndex: ch.idx}].concat(subSkip.picks) : [{use:false, chIndex: ch.idx}] };
+
+          }
+        }
+
+        memo.set(memoKey, best);
+        return best;
+      }
+
+      const ans = dfs(0, 0, 0, 0, 0n, 0);
+      if (!Number.isFinite(ans.best)) return { ok:false, reason: ans.timedOut ? 'Search time limit reached' : 'No feasible assignment found' };
+
+      // Build final assignment list for selected challenges only, preserving original order
+      const useMap = new Map();
+      for (const step of ans.picks || []) if (step.use) useMap.set(step.chIndex, step.pr);
+
+      const assignments = [];
+      for (let i=0;i<C;i++) {
+        if (!useMap.has(i)) continue;
+        const ch = challenges[i];
+        const pr = useMap.get(i);
+        assignments.push({
+          challengeId: ch.id,
+          category: ch.category,
+          high: players[pr.hiIdx].name,
+          low: players[pr.loIdx].name,
+          gap: pr.gap,
+          cost: _cost(pr.gap)
+        });
+      }
+
+      return { ok:true, assignments, totalCost: assignments.reduce((s,a)=>s+a.cost,0), selectedCount: assignments.length, considered: C };
+    }
+
+    // Feasibility checker (shared core, cost ignored) — supports selecting N of C;
+    // respects hard coverage requirement if enabled in UI.
+    function checkFeasible(players, categories, challenges, { timeLimitMs = 2000, selectN, requireCoverAll = false } = {}) {
+      const res = solveMatchmaking(players, categories, challenges, { targetGap: 1, timeLimitMs, costFn: () => 0, selectN, coverPenaltyPerMissing: 0, requireCoverAll });
+      return res.ok;
+    }
+
+    /* ==========================================================
+       Simulator (random permutations)
+    ========================================================== */
+    let cancelSimFlag = false;
+    function cancelSim(){ cancelSimFlag = true; $$('#cancelSimBtn').disabled = true; $$('#simStatus').textContent = 'Cancelling…'; }
+
+    async function runSimulation() {
+      const N = +$$('#numPlayers').value;
+      const cats = readCategories();
+      const challenges = buildChallenges(cats);
+      const total = challenges.length;
+      if (total < N) { alert('Total challenges must be at least N.'); return; }
+      const M = cats.length;
+      if (M < 1) { alert('Add at least one category.'); return; }
+
+      const trials = Math.max(10, +$$('#numTrials').value || 1000);
+      const seed = $$('#randSeed').value;
+      const rand = rng(seed);
+      cancelSimFlag = false;
+      $$('#cancelSimBtn').disabled = false;
+      $$('#simStatus').textContent = 'Running…';
+      $$('#simResult').textContent = '';
+
+      let infeasible = 0;
+      for (let t=0; t<trials; t++) {
+        if (cancelSimFlag) break;
+        // Generate players with random permutations 1..M
+        const players = Array.from({length:N}, (_,i)=>({
+          name: `P${i+1}`,
+          ranks: (()=>{
+            const perm = shuffle([...Array(M).keys()], rand); // indices
+            const obj = {};
+            for (let k=0;k<M;k++) obj[cats[perm[k]].name] = k+1;
+            return obj;
+          })()
+        }));
+        if (!checkFeasible(players, cats.map(c=>c.name), challenges, { selectN: N, requireCoverAll: false })) infeasible++;
+        if ((t+1) % Math.ceil(trials/10) === 0) {
+          $$('#simStatus').textContent = `Progress: ${t+1}/${trials}`;
+          await new Promise(r=>setTimeout(r)); // yield
+        }
+      }
+      $$('#cancelSimBtn').disabled = true;
+      const ran = cancelSimFlag ? ' (cancelled early)' : '';
+      const pct = (infeasible / trials) * 100;
+      $$('#simResult').innerHTML = `<div class="tiny">Infeasible: <span class="bad">${infeasible}</span> / ${trials}${ran} → <strong>${pct.toFixed(2)}%</strong></div>`;
+      $$('#simStatus').textContent = 'Done';
+    }
+
+    /* ==========================================================
+       Player Grid (real matchmaking)
+    ========================================================== */
+    function buildPlayerGrid() {
+      const N = +$$('#numPlayers').value;
+      const cats = readCategories();
+      const M = cats.length;
+      const challenges = buildChallenges(cats);
+      if (challenges.length < N) { alert('Total challenges must be at least N.'); return; }
+      if (M < 1) { alert('Add at least one category.'); return; }
+
+      const wrap = $$('#playerGrid');
+      wrap.innerHTML = '';
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const hdr = document.createElement('tr');
+      hdr.innerHTML = `<th>#</th><th>Player Name</th>${cats.map(c=>`<th>${c.name}</th>`).join('')}`;
+      thead.appendChild(hdr);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (let i=0;i<N;i++) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="muted">${i+1}</td><td><input type="text" placeholder="Player ${i+1}" value="Player ${i+1}"></td>${cats.map(()=>`<td><input type=\"number\" min=\"1\" value=\"\" placeholder=\"1..${M}\"></td>`).join('')}`;
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+
+      const tgt = $$('#targetGap');
+      if (tgt && !tgt.dataset.userTouched) tgt.value = Math.max(1, Math.ceil(M/2));
+    }
+    $$('#targetGap').addEventListener('input', e=> e.target.dataset.userTouched = '1');
+
+    function randomizeRanks() {
+      const N = +$$('#numPlayers').value;
+      const cats = readCategories();
+      const M = cats.length;
+      
+      if (M < 1) { alert('Add at least one category first.'); return; }
+      
+      // Check if player grid exists
+      const tbody = $$('#playerGrid tbody');
+      if (!tbody) { alert('Build the player grid first.'); return; }
+      
+      const rows = tbody.querySelectorAll('tr');
+      if (rows.length === 0) { alert('Build the player grid first.'); return; }
+      
+      // Generate random rankings for each player
+      for (let i = 0; i < rows.length; i++) {
+        const inputs = rows[i].querySelectorAll('input');
+        const nameInput = inputs[0]; // Player name input
+        const rankInputs = Array.from(inputs).slice(1); // Rank inputs
+        
+        // Generate a random permutation of 1..M for this player
+        const ranks = Array.from({length: M}, (_, i) => i + 1);
+        shuffle(ranks, rng($$('#randSeed').value));
+        
+        // Fill in the rank inputs
+        rankInputs.forEach((input, j) => {
+          input.value = ranks[j];
+        });
+      }
+    }
+
+    function readPlayersFromGrid() {
+      const cats = readCategories();
+      const M = cats.length;
+      const rows = $$$('#playerGrid tbody tr');
+      if (!rows.length) return { ok:false, reason:'Build the player grid first.' };
+      const players = [];
+      for (const tr of rows) {
+        const inputs = tr.querySelectorAll('input');
+        const name = (inputs[0].value || '').trim() || `Player ${players.length+1}`;
+        const ranks = {};
+        for (let i=0;i<M;i++) {
+          const v = +inputs[i+1].value;
+          if (!Number.isInteger(v) || v < 1 || v > M) return { ok:false, reason:`${name}: ranks must be integers from 1..${M}.` };
+          ranks[cats[i].name] = v;
+        }
+        players.push({ name, ranks });
+      }
+      for (const p of players) {
+        const vals = cats.map(c=>p.ranks[c.name]).slice().sort((a,b)=>a-b);
+        for (let k=1;k<=M;k++) if (vals[k-1] !== k) return { ok:false, reason:`${p.name}: ranks must be a permutation of 1..${M}.` };
+      }
+      return { ok:true, players, categories: cats.map(c=>c.name), challenges: buildChallenges(cats) };
+    }
+
+    function checkFeasibleFromGrid() {
+      const parsed = readPlayersFromGrid();
+      const out = $$('#solveOutput');
+      out.innerHTML = '';
+      if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
+      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { timeLimitMs: +$$('#timeLimit').value || 5000, selectN: +$$('#numPlayers').value, requireCoverAll: $$('#coverHard').checked });
+      out.innerHTML = feasible ? `<p class=\"ok\">Feasible ✓</p>` : `<p class=\"bad\">No feasible assignment found.</p>`;
+    }
+
+    function solveFromGrid() {
+      const parsed = readPlayersFromGrid();
+      const out = $$('#solveOutput');
+      out.innerHTML = '';
+      if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
+      const targetGap = +$$('#targetGap').value || Math.ceil(parsed.categories.length/2);
+      const timeLimit = +$$('#timeLimit').value || 5000;
+      $$('#solveStatus').textContent = 'Solving…';
+      const res = solveMatchmaking(parsed.players, parsed.categories, parsed.challenges, { targetGap, timeLimitMs: timeLimit, selectN: +$$('#numPlayers').value, coverPenaltyPerMissing: ($$('#coverSoft').checked ? (+$$('#coverWeight').value || 0) : 0), requireCoverAll: $$('#coverHard').checked });
+      $$('#solveStatus').textContent = '';
+      if (!res.ok) { out.innerHTML = `<p class=\"bad\">${res.reason}</p>`; return; }
+
+      const tbl = document.createElement('table');
+      const thead = document.createElement('thead');
+      thead.innerHTML = `<tr><th>Challenge</th><th>Category</th><th>Favorite</th><th>Underdog</th><th>Gap</th><th>Cost</th></tr>`;
+      tbl.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      for (const a of res.assignments) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${a.challengeId}</td><td>${a.category}</td><td><strong>${a.high}</strong></td><td>${a.low}</td><td>${a.gap}</td><td>${a.cost}</td>`;
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      const avgGap = (res.assignments.reduce((s,a)=>s+a.gap,0) / res.assignments.length).toFixed(2);
+      const totalCost = res.totalCost.toFixed(2);
+      out.innerHTML = `<div class=\"row\" style=\"justify-content:space-between;\">
+        <div class=\"pill\">Avg Gap: ${avgGap}</div>
+        <div class=\"pill\">Total Cost: ${totalCost}</div>
+      </div>`;
+      out.appendChild(tbl);
+    }
+
+    // Demo defaults
+    addCategory('Speed', 2);
+    addCategory('Memory', 2);
+    setBadgeCounts();
+  </script>
+</body>
+</html>
