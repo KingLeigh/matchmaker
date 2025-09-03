@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Matchmaking Simulator & Solver</title>
+  <title>UnderdogMatchmaking Simulator & Solver</title>
   <style>
     :root { --bg:#0f172a; --card:#111827; --text:#e5e7eb; --muted:#94a3b8; --accent:#22c55e; --accent-2:#38bdf8; --danger:#ef4444; --warn:#f59e0b; --border:#1f2937; }
     * { box-sizing: border-box; }
@@ -36,8 +36,8 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>Matchmaking Simulator & Solver</h1>
-    <p>Enter your tournament structure below. This tool can both <strong>simulate</strong> random player rankings to estimate the chance of infeasibility and also <strong>solve</strong> the actual player-submitted rankings to produce matches. The solver enforces: each player appears in exactly two challenges (once HIGH, once LOW), in each challenge the HIGH player ranks that category better than the LOW player, no pair of players face each other twice, and (optionally) all categories are covered at least once.</p>
+    <h1>Underdog Matchmaking Simulator & Solver</h1>
+    <p>Enter your tournament structure below. This tool can both <strong>simulate</strong> random player rankings to estimate the chance of infeasibility and also <strong>solve</strong> the actual player-submitted rankings to produce matches. The solver enforces: each player appears in exactly two challenges (once Favorite, once Underdog), in each challenge the Favorite player ranks that category better than the Underdog player, no pair of players face each other twice, and (optionally) all categories are covered at least once.</p>
 
     <!-- ===================== GLOBAL SETUP ===================== -->
     <div class="card">
@@ -131,11 +131,6 @@
       </div>
 
       <div id="solveOutput"></div>
-    </div>
-
-    <div class="card">
-      <h2>About</h2>
-      <p class="tiny">Both the simulator and the real matchmaker use the <strong>same solver core</strong>. The simulator just generates random valid rank permutations and checks feasibility; the matchmaker uses your provided ranks and, when possible, returns an assignment optimized toward a medium rank gap. <strong>Additionally, the solver ensures no pair of players meet twice, and it can favor or require coverage of all categories.</strong></p>
     </div>
   </div>
 
@@ -262,7 +257,7 @@
 
     // Solver that may select a subset of challenges (best N of C>=N), with:
     // - no repeat opponents
-    // - exact role quotas (each player HIGH once, LOW once)
+    // - exact role quotas (each player Favorite once, Underdog once)
     // - spacing optimization
     // - optional category coverage soft/hard preference
     function solveMatchmaking(players, categories, challenges, { targetGap, timeLimitMs = 5000, costFn, selectN, coverPenaltyPerMissing = 0, requireCoverAll = false } = {}) {
