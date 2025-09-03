@@ -93,7 +93,7 @@
         <h2>3) Real Matchmaking (Player-Provided Ranks)</h2>
         <span class="chip">Shared Solver Core</span>
       </div>
-      <p class="tiny">Enter player names and their ranks (1..M) for each category. Each player's ranks must be a permutation of 1..M (unique, no repeats).</p>
+      <p class="tiny">Enter player names and their ranks (1..M) for each category. Each player's ranks must be a permutation of 1..M (unique, no repeats). Each time you press "Make Matches", you'll get a different high-quality solution due to randomization.</p>
       <div class="row">
         <button onclick="buildPlayerGrid()">Build / Refresh Player Grid</button>
         <button class="secondary" onclick="randomizeRanks()">Randomize Ranks</button>
@@ -125,8 +125,18 @@
       </div>
 
       <div class="row" style="margin-top:8px;">
+        <div style="flex:1 1 180px; max-width:260px;">
+          <label>Randomization Seed (optional)</label>
+          <input id="solveRandSeed" type="number" placeholder="e.g. 12345" />
+          <div class="tiny muted">Leave empty for random seed each time</div>
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button class="secondary" onclick="generateRandomSeed()">🎲 Random Seed</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px;">
         <button onclick="checkFeasibleFromGrid()">Check Feasible</button>
-        <button onclick="solveFromGrid()">Make Matches (optimize spacing)</button>
+        <button onclick="solveFromGrid()">Make Matches (randomized)</button>
         <span id="solveStatus" class="muted"></span>
       </div>
 
@@ -260,7 +270,8 @@
     // - exact role quotas (each player Favorite once, Underdog once)
     // - spacing optimization
     // - optional category coverage soft/hard preference
-    function solveMatchmaking(players, categories, challenges, { targetGap, timeLimitMs = 5000, costFn, selectN, coverPenaltyPerMissing = 0, requireCoverAll = false } = {}) {
+    // - randomization for diverse solutions
+    function solveMatchmaking(players, categories, challenges, { targetGap, timeLimitMs = 5000, costFn, selectN, coverPenaltyPerMissing = 0, requireCoverAll = false, randomSeed = null } = {}) {
       const N = players.length;
       const M = categories.length;
       const C = challenges.length;
@@ -275,7 +286,17 @@
       }
 
       const _target = Number.isFinite(targetGap) ? targetGap : Math.max(1, Math.ceil(M/2));
-      const _cost = typeof costFn === 'function' ? costFn : (d) => { const x = d - _target; return x*x; };
+      const rand = rng(randomSeed);
+      
+      // Add small random perturbation to cost function for randomization
+      const _cost = typeof costFn === 'function' ? costFn : (d) => { 
+        const x = d - _target; 
+        const baseCost = x*x;
+        // Add small random perturbation (±5% of base cost)
+        const perturbation = (rand() - 0.5) * 0.1 * baseCost;
+        return baseCost + perturbation;
+      };
+      
       const t0 = performance.now();
 
       // Map category -> bit index for coverage tracking (limited to first 32 categories)
@@ -289,15 +310,30 @@
           const rLo = players[j].ranks[ch.category];
           if (rHi < rLo) { const gap = Math.abs(rHi-rLo); pairs.push({hiIdx:i, loIdx:j, gap, cost:_cost(gap)}); }
         }
-        pairs.sort((a,b)=> a.cost - b.cost || a.hiIdx - b.hiIdx || a.loIdx - b.loIdx);
+        // Sort with randomization for ties
+        pairs.sort((a,b)=> {
+          const costDiff = a.cost - b.cost;
+          if (Math.abs(costDiff) < 0.001) { // Consider costs equal if very close
+            // Randomize tie-breaking
+            return (rand() - 0.5) * 0.1;
+          }
+          return costDiff || a.hiIdx - b.hiIdx || a.loIdx - b.loIdx;
+        });
         return { id: ch.id, category: ch.category, catBit: (1 << (catIndex.get(ch.category) ?? 0)), pairs, idx };
       });
 
       const zeroes = chans.filter(ch=>ch.pairs.length===0).length;
       if (C - zeroes < need) return { ok:false, reason: 'Too many challenges have no valid pairs.' };
 
-      // Order by MRV (fewest pairs)
-      const order = [...chans].map((ch,i)=>({i,len:ch.pairs.length})).sort((a,b)=>a.len-b.len).map(o=>o.i);
+      // Randomize challenge order while keeping MRV heuristic
+      const order = [...chans].map((ch,i)=>({i,len:ch.pairs.length})).sort((a,b)=>{
+        const lenDiff = a.len - b.len;
+        if (lenDiff === 0) {
+          // Randomize order for challenges with same number of pairs
+          return (rand() - 0.5) * 0.1;
+        }
+        return lenDiff;
+      }).map(o=>o.i);
 
       const memo = new Map();
       const FULL = (1<<N) - 1;
@@ -502,6 +538,11 @@
       }
     }
 
+    function generateRandomSeed() {
+      const seed = Math.floor(Math.random() * 1000000);
+      $$('#solveRandSeed').value = seed;
+    }
+
     function readPlayersFromGrid() {
       const cats = readCategories();
       const M = cats.length;
@@ -542,8 +583,16 @@
       if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
       const targetGap = +$$('#targetGap').value || Math.ceil(parsed.categories.length/2);
       const timeLimit = +$$('#timeLimit').value || 5000;
+      const randomSeed = $$('#solveRandSeed').value || null;
       $$('#solveStatus').textContent = 'Solving…';
-      const res = solveMatchmaking(parsed.players, parsed.categories, parsed.challenges, { targetGap, timeLimitMs: timeLimit, selectN: +$$('#numPlayers').value, coverPenaltyPerMissing: ($$('#coverSoft').checked ? (+$$('#coverWeight').value || 0) : 0), requireCoverAll: $$('#coverHard').checked });
+      const res = solveMatchmaking(parsed.players, parsed.categories, parsed.challenges, { 
+        targetGap, 
+        timeLimitMs: timeLimit, 
+        selectN: +$$('#numPlayers').value, 
+        coverPenaltyPerMissing: ($$('#coverSoft').checked ? (+$$('#coverWeight').value || 0) : 0), 
+        requireCoverAll: $$('#coverHard').checked,
+        randomSeed: randomSeed
+      });
       $$('#solveStatus').textContent = '';
       if (!res.ok) { out.innerHTML = `<p class=\"bad\">${res.reason}</p>`; return; }
 
