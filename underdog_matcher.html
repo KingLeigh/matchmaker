@@ -37,7 +37,6 @@
 <body>
   <div class="wrap">
     <h1>Underdog Matchmaking Simulator & Solver</h1>
-    <p>Enter your tournament structure below. This tool can both <strong>simulate</strong> random player rankings to estimate the chance of infeasibility and also <strong>solve</strong> the actual player-submitted rankings to produce matches. The solver enforces: each player appears in exactly two challenges (once Favorite, once Underdog), in each challenge the Favorite player ranks that category better than the Underdog player, no pair of players face each other twice, and (optionally) all categories are covered at least once.</p>
 
     <!-- ===================== GLOBAL SETUP ===================== -->
     <div class="card">
@@ -48,17 +47,25 @@
       <div class="row">
         <div style="flex:1 1 160px; max-width:220px;">
           <label>Number of Players (N)</label>
-          <input id="numPlayers" type="number" min="2" value="8" />
+          <input id="numPlayers" type="number" min="2" value="4" />
         </div>
         <div class="spacer"></div>
       </div>
 
       <h3 style="margin-top:10px;">Categories</h3>
       <p class="tiny">Add categories and how many challenges each should appear in. Total challenges may be <em>≥ N</em>. The solver will pick the best subset of exactly N challenges when there are more.</p>
-      <div id="categories" class="grid"></div>
+      <table id="categoriesTable">
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Num Challenges</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="categories"></tbody>
+      </table>
       <div class="row">
         <button class="secondary" onclick="addCategory()">+ Add Category</button>
-        <button onclick="autoToAtLeastN()">Ensure ≥ N</button>
         <span class="pill" id="categorySummary"></span>
       </div>
     </div>
@@ -72,13 +79,10 @@
       <div class="row">
         <div style="flex:1 1 180px; max-width:240px;">
           <label>Trials</label>
-          <input id="numTrials" type="number" min="10" value="1000" />
-        </div>
-        <div style="flex:1 1 180px; max-width:260px;">
-          <label>Random Seed (optional)</label>
-          <input id="randSeed" type="number" placeholder="e.g. 12345" />
+          <input id="numTrials" type="number" min="10" value="25" />
         </div>
       </div>
+      <div class="spacer"></div>
       <div class="row">
         <button onclick="runSimulation()">Run Simulation</button>
         <button class="secondary" onclick="cancelSim()" id="cancelSimBtn" disabled>Cancel</button>
@@ -108,32 +112,8 @@
           <input id="targetGap" type="number" min="1" value="2" />
           <div class="tiny muted">Default ≈ ceil(M/2). Used only for <em>optimization</em>.</div>
         </div>
-        <div style="flex:1 1 220px; max-width:260px;">
-          <label>Search Time Limit (ms)</label>
-          <input id="timeLimit" type="number" min="100" value="5000" />
-        </div>
-        <div style="flex:1 1 260px; max-width:320px;">
-          <label>Category Coverage Preference</label>
-          <div class="tiny muted">Favor solutions that include at least one of each category.</div>
-          <div class="row">
-            <label style="margin:0;"><input type="checkbox" id="coverSoft" checked> Favor cover-all categories</label>
-            <span class="tiny">Weight:</span>
-            <input id="coverWeight" type="number" min="0" value="10" style="max-width:100px;">
-          </div>
-          <label class="tiny"><input type="checkbox" id="coverHard"> Require at least one of each category (hard constraint)</label>
-        </div>
       </div>
 
-      <div class="row" style="margin-top:8px;">
-        <div style="flex:1 1 180px; max-width:260px;">
-          <label>Randomization Seed (optional)</label>
-          <input id="solveRandSeed" type="number" placeholder="e.g. 12345" />
-          <div class="tiny muted">Leave empty for random seed each time</div>
-        </div>
-        <div style="display:flex; align-items:flex-end;">
-          <button class="secondary" onclick="generateRandomSeed()">🎲 Random Seed</button>
-        </div>
-      </div>
       <div class="row" style="margin-top:8px;">
         <button onclick="checkFeasibleFromGrid()">Check Feasible</button>
         <button onclick="solveFromGrid()">Make Matches (randomized)</button>
@@ -189,40 +169,39 @@
        Categories UI
     ========================================================== */
     function addCategory(name = '', count = 1) {
-      const wrap = $$('#categories');
-      const row = document.createElement('div');
-      row.className = 'card';
-      row.style.padding = '10px';
+      // Sample category names list
+      const sampleCategories = ['Trivia', 'Cardio', 'Brain Games', 'Hand Eye Coordination', 'Luck', 'Memory', 'Strength', 'Drinking', 'Spelling', 'Balance', 'Counting', 'Agility', 'Timing', 'Estimation', 'Observation', 'Throwing', 'Catching', 'Accuracy', 'Precision'];
+      
+      // If no name provided, pick a random one from the list
+      if (!name) {
+        const existingCategories = readCategories().map(c => c.name);
+        const availableCategories = sampleCategories.filter(cat => !existingCategories.includes(cat));
+        if (availableCategories.length > 0) {
+          name = availableCategories[Math.floor(Math.random() * availableCategories.length)];
+        } else {
+          // Fallback if all sample categories are used
+          let fallbackNum = 1;
+          while (existingCategories.includes(`Category ${fallbackNum}`)) {
+            fallbackNum++;
+          }
+          name = `Category ${fallbackNum}`;
+        }
+      }
+      
+      const tbody = $$('#categories');
+      const row = document.createElement('tr');
       row.innerHTML = `
-        <div class="row">
-          <div style="flex:3 1 200px;">
-            <label>Name</label>
-            <input type="text" value="${name}" placeholder="Category name" />
-          </div>
-          <div style="flex:1 1 120px; max-width:140px;">
-            <label># Challenges</label>
-            <input type="number" min="1" value="${count}" />
-          </div>
-          <div style="display:flex; align-items:flex-end; gap:8px;">
-            <button class="secondary" onclick="moveCat(this, -1)">▲</button>
-            <button class="secondary" onclick="moveCat(this, 1)">▼</button>
-            <button class="danger" onclick="this.closest('.card').remove(); setBadgeCounts();">Remove</button>
-          </div>
-        </div>`;
-      wrap.appendChild(row);
-      setBadgeCounts();
-    }
-
-    function moveCat(btn, dir) {
-      const row = btn.closest('.card');
-      const parent = row.parentElement;
-      const sib = dir < 0 ? row.previousElementSibling : row.nextElementSibling;
-      if (!sib) return;
-      if (dir < 0) parent.insertBefore(row, sib); else parent.insertBefore(sib, row);
+        <td><input type="text" value="${name}" placeholder="Category name" oninput="ensureAtLeastN()" /></td>
+        <td><input type="number" min="1" value="${count}" oninput="ensureAtLeastN()" /></td>
+        <td>
+          <button class="danger" onclick="this.closest('tr').remove(); ensureAtLeastN();" style="padding:4px 8px; font-size:12px;">Remove</button>
+        </td>`;
+      tbody.appendChild(row);
+      ensureAtLeastN();
     }
 
     function readCategories() {
-      const rows = $$$('#categories .card');
+      const rows = $$$('#categories tr');
       const cats = [];
       for (const r of rows) {
         const [nameEl, countEl] = r.querySelectorAll('input');
@@ -233,13 +212,13 @@
       return cats;
     }
 
-    function autoToAtLeastN() {
+    function ensureAtLeastN() {
       const N = +$$('#numPlayers').value;
-      if ($$$('#categories .card').length === 0) { addCategory('Category 1', 1); }
+      if ($$$('#categories tr').length === 0) { addCategory('Category 1', 1); return; }
       let total = readCategories().reduce((s,c)=>s+c.count,0);
       let i = 0;
       while (total < N) {
-        const rows = $$$('#categories .card');
+        const rows = $$$('#categories tr');
         const r = rows[i % rows.length];
         const cnt = r.querySelectorAll('input')[1];
         cnt.value = (+cnt.value || 1) + 1;
@@ -249,7 +228,7 @@
       setBadgeCounts();
     }
 
-    $$('#numPlayers').addEventListener('input', setBadgeCounts);
+    $$('#numPlayers').addEventListener('input', ensureAtLeastN);
 
     /* ==========================================================
        Core Model Helpers
@@ -404,11 +383,17 @@
         if (!useMap.has(i)) continue;
         const ch = challenges[i];
         const pr = useMap.get(i);
+        const highPlayer = players[pr.hiIdx];
+        const lowPlayer = players[pr.loIdx];
+        const highRank = highPlayer.ranks[ch.category];
+        const lowRank = lowPlayer.ranks[ch.category];
         assignments.push({
           challengeId: ch.id,
           category: ch.category,
-          high: players[pr.hiIdx].name,
-          low: players[pr.loIdx].name,
+          high: highPlayer.name,
+          low: lowPlayer.name,
+          highRank: highRank,
+          lowRank: lowRank,
           gap: pr.gap,
           cost: _cost(pr.gap)
         });
@@ -440,8 +425,7 @@
       if (M < 1) { alert('Add at least one category.'); return; }
 
       const trials = Math.max(10, +$$('#numTrials').value || 1000);
-      const seed = $$('#randSeed').value;
-      const rand = rng(seed);
+      const rand = rng(); // Always use random seed
       cancelSimFlag = false;
       $$('#cancelSimBtn').disabled = false;
       $$('#simStatus').textContent = 'Running…';
@@ -484,6 +468,13 @@
       if (challenges.length < N) { alert('Total challenges must be at least N.'); return; }
       if (M < 1) { alert('Add at least one category.'); return; }
 
+      // Sample names list
+      const sampleNames = ['Leigh', 'Andy', 'Kirsten', 'Brett', 'Steff', 'Talpos', 'Ves', 'Gage', 'Miles', 'Elliot', 'Libby', 'Caitlin'];
+      
+      // Create shuffled list of names, falling back to Player N if we run out
+      const availableNames = [...sampleNames];
+      shuffle(availableNames, rng());
+      
       const wrap = $$('#playerGrid');
       wrap.innerHTML = '';
       const table = document.createElement('table');
@@ -495,8 +486,9 @@
 
       const tbody = document.createElement('tbody');
       for (let i=0;i<N;i++) {
+        const playerName = i < availableNames.length ? availableNames[i] : `Player ${i+1}`;
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td class="muted">${i+1}</td><td><input type="text" placeholder="Player ${i+1}" value="Player ${i+1}"></td>${cats.map(()=>`<td><input type=\"number\" min=\"1\" value=\"\" placeholder=\"1..${M}\"></td>`).join('')}`;
+        tr.innerHTML = `<td class="muted">${i+1}</td><td><input type="text" placeholder="${playerName}" value="${playerName}"></td>${cats.map(()=>`<td><input type=\"number\" min=\"1\" value=\"\" placeholder=\"1..${M}\"></td>`).join('')}`;
         tbody.appendChild(tr);
       }
       table.appendChild(tbody);
@@ -529,18 +521,13 @@
         
         // Generate a random permutation of 1..M for this player
         const ranks = Array.from({length: M}, (_, i) => i + 1);
-        shuffle(ranks, rng($$('#randSeed').value));
+        shuffle(ranks, rng()); // Always use random seed
         
         // Fill in the rank inputs
         rankInputs.forEach((input, j) => {
           input.value = ranks[j];
         });
       }
-    }
-
-    function generateRandomSeed() {
-      const seed = Math.floor(Math.random() * 1000000);
-      $$('#solveRandSeed').value = seed;
     }
 
     function readPlayersFromGrid() {
@@ -572,7 +559,7 @@
       const out = $$('#solveOutput');
       out.innerHTML = '';
       if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
-      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { timeLimitMs: +$$('#timeLimit').value || 5000, selectN: +$$('#numPlayers').value, requireCoverAll: $$('#coverHard').checked });
+      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { timeLimitMs: 2000, selectN: +$$('#numPlayers').value, requireCoverAll: false });
       out.innerHTML = feasible ? `<p class=\"ok\">Feasible ✓</p>` : `<p class=\"bad\">No feasible assignment found.</p>`;
     }
 
@@ -581,16 +568,30 @@
       const out = $$('#solveOutput');
       out.innerHTML = '';
       if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
+      
+      // Always check feasibility first
+      $$('#solveStatus').textContent = 'Checking feasibility…';
+      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { 
+        timeLimitMs: 2000, 
+        selectN: +$$('#numPlayers').value, 
+        requireCoverAll: false 
+      });
+      
+      if (!feasible) {
+        $$('#solveStatus').textContent = '';
+        out.innerHTML = `<p class=\"bad\">No feasible assignment found.</p>`;
+        return;
+      }
+      
       const targetGap = +$$('#targetGap').value || Math.ceil(parsed.categories.length/2);
-      const timeLimit = +$$('#timeLimit').value || 5000;
-      const randomSeed = $$('#solveRandSeed').value || null;
+      const randomSeed = null; // Always use random seed
       $$('#solveStatus').textContent = 'Solving…';
       const res = solveMatchmaking(parsed.players, parsed.categories, parsed.challenges, { 
         targetGap, 
-        timeLimitMs: timeLimit, 
+        timeLimitMs: Infinity, // No time limit - wait for result
         selectN: +$$('#numPlayers').value, 
-        coverPenaltyPerMissing: ($$('#coverSoft').checked ? (+$$('#coverWeight').value || 0) : 0), 
-        requireCoverAll: $$('#coverHard').checked,
+        coverPenaltyPerMissing: 10, // Always favor category coverage with sensible default weight
+        requireCoverAll: false, // Soft preference, not hard constraint
         randomSeed: randomSeed
       });
       $$('#solveStatus').textContent = '';
@@ -598,27 +599,21 @@
 
       const tbl = document.createElement('table');
       const thead = document.createElement('thead');
-      thead.innerHTML = `<tr><th>Challenge</th><th>Category</th><th>Favorite</th><th>Underdog</th><th>Gap</th><th>Cost</th></tr>`;
+      thead.innerHTML = `<tr><th>Category</th><th>Favorite</th><th>Underdog</th><th>Matchup</th></tr>`;
       tbl.appendChild(thead);
       const tbody = document.createElement('tbody');
       for (const a of res.assignments) {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td>${a.challengeId}</td><td>${a.category}</td><td><strong>${a.high}</strong></td><td>${a.low}</td><td>${a.gap}</td><td>${a.cost}</td>`;
+        tr.innerHTML = `<td>${a.category}</td><td><strong>${a.high}</strong></td><td>${a.low}</td><td>${a.highRank} vs ${a.lowRank}</td>`;
         tbody.appendChild(tr);
       }
       tbl.appendChild(tbody);
-      const avgGap = (res.assignments.reduce((s,a)=>s+a.gap,0) / res.assignments.length).toFixed(2);
-      const totalCost = res.totalCost.toFixed(2);
-      out.innerHTML = `<div class=\"row\" style=\"justify-content:space-between;\">
-        <div class=\"pill\">Avg Gap: ${avgGap}</div>
-        <div class=\"pill\">Total Cost: ${totalCost}</div>
-      </div>`;
       out.appendChild(tbl);
     }
 
     // Demo defaults
-    addCategory('Speed', 2);
-    addCategory('Memory', 2);
+    addCategory('', 4);
+    addCategory('', 4);
     setBadgeCounts();
   </script>
 </body>
