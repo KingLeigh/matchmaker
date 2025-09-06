@@ -47,7 +47,7 @@
       <div class="row">
         <div style="flex:1 1 160px; max-width:220px;">
           <label>Number of Players (N)</label>
-          <input id="numPlayers" type="number" min="2" value="4" />
+          <input id="numPlayers" type="number" min="2" value="8" />
         </div>
         <div class="spacer"></div>
       </div>
@@ -191,13 +191,13 @@
       const tbody = $$('#categories');
       const row = document.createElement('tr');
       row.innerHTML = `
-        <td><input type="text" value="${name}" placeholder="Category name" oninput="ensureAtLeastN()" /></td>
-        <td><input type="number" min="1" value="${count}" oninput="ensureAtLeastN()" /></td>
+        <td><input type="text" value="${name}" placeholder="Category name" oninput="setBadgeCounts()" /></td>
+        <td><input type="number" min="1" value="${count}" oninput="setBadgeCounts()" /></td>
         <td>
-          <button class="danger" onclick="this.closest('tr').remove(); ensureAtLeastN();" style="padding:4px 8px; font-size:12px;">Remove</button>
+          <button class="danger" onclick="this.closest('tr').remove(); setBadgeCounts();" style="padding:4px 8px; font-size:12px;">Remove</button>
         </td>`;
       tbody.appendChild(row);
-      ensureAtLeastN();
+      setBadgeCounts();
     }
 
     function readCategories() {
@@ -212,23 +212,7 @@
       return cats;
     }
 
-    function ensureAtLeastN() {
-      const N = +$$('#numPlayers').value;
-      if ($$$('#categories tr').length === 0) { addCategory('Category 1', 1); return; }
-      let total = readCategories().reduce((s,c)=>s+c.count,0);
-      let i = 0;
-      while (total < N) {
-        const rows = $$$('#categories tr');
-        const r = rows[i % rows.length];
-        const cnt = r.querySelectorAll('input')[1];
-        cnt.value = (+cnt.value || 1) + 1;
-        total++;
-        i++;
-      }
-      setBadgeCounts();
-    }
-
-    $$('#numPlayers').addEventListener('input', ensureAtLeastN);
+    $$('#numPlayers').addEventListener('input', setBadgeCounts);
 
     /* ==========================================================
        Core Model Helpers
@@ -402,6 +386,57 @@
       return { ok:true, assignments, totalCost: assignments.reduce((s,a)=>s+a.cost,0), selectedCount: assignments.length, considered: C };
     }
 
+    // Optimize match ordering to minimize consecutive category repeats and player repeats
+    function optimizeMatchOrdering(assignments) {
+      if (assignments.length <= 1) return assignments;
+      
+      const ordered = [];
+      const remaining = [...assignments];
+      
+      // Start with a random match
+      const startIdx = Math.floor(Math.random() * remaining.length);
+      ordered.push(remaining.splice(startIdx, 1)[0]);
+      
+      // Greedily select the next match that minimizes conflicts
+      while (remaining.length > 0) {
+        let bestMatch = null;
+        let bestScore = -Infinity;
+        let bestIdx = -1;
+        
+        for (let i = 0; i < remaining.length; i++) {
+          const match = remaining[i];
+          const lastMatch = ordered[ordered.length - 1];
+          
+          // Calculate score: higher is better
+          let score = 0;
+          
+          // Bonus for different category
+          if (match.category !== lastMatch.category) {
+            score += 10;
+          }
+          
+          // Bonus for no player overlap
+          if (match.high !== lastMatch.high && match.high !== lastMatch.low &&
+              match.low !== lastMatch.high && match.low !== lastMatch.low) {
+            score += 20;
+          }
+          
+          // Small random component to break ties and add variety
+          score += Math.random() * 2;
+          
+          if (score > bestScore) {
+            bestScore = score;
+            bestMatch = match;
+            bestIdx = i;
+          }
+        }
+        
+        ordered.push(remaining.splice(bestIdx, 1)[0]);
+      }
+      
+      return ordered;
+    }
+
     // Feasibility checker (shared core, cost ignored) — supports selecting N of C;
     // respects hard coverage requirement if enabled in UI.
     function checkFeasible(players, categories, challenges, { timeLimitMs = 2000, selectN, requireCoverAll = false } = {}) {
@@ -420,7 +455,10 @@
       const cats = readCategories();
       const challenges = buildChallenges(cats);
       const total = challenges.length;
-      if (total < N) { alert('Total challenges must be at least N.'); return; }
+      if (total < N) { 
+        alert(`Not enough challenges! You have ${total} challenges but need at least ${N} for ${N} players.`);
+        return; 
+      }
       const M = cats.length;
       if (M < 1) { alert('Add at least one category.'); return; }
 
@@ -465,7 +503,10 @@
       const cats = readCategories();
       const M = cats.length;
       const challenges = buildChallenges(cats);
-      if (challenges.length < N) { alert('Total challenges must be at least N.'); return; }
+      if (challenges.length < N) { 
+        alert(`Not enough challenges! You have ${challenges.length} challenges but need at least ${N} for ${N} players.`);
+        return; 
+      }
       if (M < 1) { alert('Add at least one category.'); return; }
 
       // Sample names list
@@ -559,7 +600,14 @@
       const out = $$('#solveOutput');
       out.innerHTML = '';
       if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
-      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { timeLimitMs: 2000, selectN: +$$('#numPlayers').value, requireCoverAll: false });
+      
+      const N = +$$('#numPlayers').value;
+      if (parsed.challenges.length < N) {
+        out.innerHTML = `<p class=\"bad\">Not enough challenges! You have ${parsed.challenges.length} challenges but need at least ${N} for ${N} players.</p>`;
+        return;
+      }
+      
+      const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { timeLimitMs: 2000, selectN: N, requireCoverAll: false });
       out.innerHTML = feasible ? `<p class=\"ok\">Feasible ✓</p>` : `<p class=\"bad\">No feasible assignment found.</p>`;
     }
 
@@ -569,11 +617,17 @@
       out.innerHTML = '';
       if (!parsed.ok) { out.innerHTML = `<p class=\"bad\">${parsed.reason}</p>`; return; }
       
+      const N = +$$('#numPlayers').value;
+      if (parsed.challenges.length < N) {
+        out.innerHTML = `<p class=\"bad\">Not enough challenges! You have ${parsed.challenges.length} challenges but need at least ${N} for ${N} players.</p>`;
+        return;
+      }
+      
       // Always check feasibility first
       $$('#solveStatus').textContent = 'Checking feasibility…';
       const feasible = checkFeasible(parsed.players, parsed.categories, parsed.challenges, { 
         timeLimitMs: 2000, 
-        selectN: +$$('#numPlayers').value, 
+        selectN: N, 
         requireCoverAll: false 
       });
       
@@ -597,12 +651,15 @@
       $$('#solveStatus').textContent = '';
       if (!res.ok) { out.innerHTML = `<p class=\"bad\">${res.reason}</p>`; return; }
 
+      // Optimize the ordering of matches
+      const optimizedAssignments = optimizeMatchOrdering(res.assignments);
+
       const tbl = document.createElement('table');
       const thead = document.createElement('thead');
       thead.innerHTML = `<tr><th>Category</th><th>Favorite</th><th>Underdog</th><th>Matchup</th></tr>`;
       tbl.appendChild(thead);
       const tbody = document.createElement('tbody');
-      for (const a of res.assignments) {
+      for (const a of optimizedAssignments) {
         const tr = document.createElement('tr');
         tr.innerHTML = `<td>${a.category}</td><td><strong>${a.high}</strong></td><td>${a.low}</td><td>${a.highRank} vs ${a.lowRank}</td>`;
         tbody.appendChild(tr);
