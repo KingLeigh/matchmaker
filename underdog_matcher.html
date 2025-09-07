@@ -121,6 +121,11 @@
       </div>
 
       <div id="solveOutput"></div>
+      
+      <div class="row" style="margin-top:16px;">
+        <button class="secondary" onclick="generateShareUrl()">📤 Share Configuration</button>
+        <span id="shareStatus" class="muted tiny"></span>
+      </div>
     </div>
   </div>
 
@@ -668,10 +673,168 @@
       out.appendChild(tbl);
     }
 
-    // Demo defaults
-    addCategory('', 4);
-    addCategory('', 4);
-    setBadgeCounts();
+    // URL parameter parsing for pre-populated data
+    function parseUrlData() {
+      const urlParams = new URLSearchParams(window.location.search);
+      const dataParam = urlParams.get('data');
+      
+      if (!dataParam) {
+        // No URL data, use demo defaults
+        addCategory('', 4);
+        addCategory('', 4);
+        setBadgeCounts();
+        return;
+      }
+      
+      try {
+        // Decode base64 data
+        const decodedData = atob(dataParam);
+        
+        // Parse the format: categories|challengeCounts|players|player1ranks|player2ranks|...
+        const sections = decodedData.split('|');
+        
+        if (sections.length < 4) {
+          throw new Error('Invalid data format: need at least categories, challenge counts, players, and one player\'s ranks');
+        }
+        
+        const categories = sections[0].split(',').filter(cat => cat.trim());
+        const challengeCounts = sections[1].split(',').map(c => parseInt(c.trim()));
+        const players = sections[2].split(',').filter(player => player.trim());
+        
+        if (categories.length === 0) {
+          throw new Error('No categories found');
+        }
+        
+        if (players.length === 0) {
+          throw new Error('No players found');
+        }
+        
+        if (challengeCounts.length !== categories.length) {
+          throw new Error(`Expected ${categories.length} challenge counts, got ${challengeCounts.length}`);
+        }
+        
+        if (sections.length - 3 !== players.length) {
+          throw new Error(`Expected ${players.length} rank sections, got ${sections.length - 3}`);
+        }
+        
+        // Clear existing categories
+        $$('#categories').innerHTML = '';
+        
+        // Add categories with their challenge counts
+        categories.forEach((cat, index) => {
+          addCategory(cat.trim(), challengeCounts[index]);
+        });
+        
+        // Set number of players
+        $$('#numPlayers').value = players.length;
+        
+        // Build player grid
+        buildPlayerGrid();
+        
+        // Fill in player names and ranks
+        const tbody = $$('#playerGrid tbody');
+        if (tbody) {
+          const rows = tbody.querySelectorAll('tr');
+          
+          for (let i = 0; i < players.length; i++) {
+            const rankSection = sections[i + 3];
+            const ranks = rankSection.split(',').map(r => parseInt(r.trim()));
+            
+            if (ranks.length !== categories.length) {
+              throw new Error(`Player ${i + 1} has ${ranks.length} ranks but there are ${categories.length} categories`);
+            }
+            
+            const inputs = rows[i].querySelectorAll('input');
+            const nameInput = inputs[0];
+            const rankInputs = Array.from(inputs).slice(1);
+            
+            // Set player name
+            nameInput.value = players[i].trim();
+            
+            // Set ranks
+            rankInputs.forEach((input, j) => {
+              input.value = ranks[j];
+            });
+          }
+        }
+        
+        setBadgeCounts();
+        console.log('Successfully loaded data from URL parameter');
+        
+      } catch (error) {
+        console.error('Error parsing URL data:', error.message);
+        alert(`Error loading data from URL: ${error.message}\n\nUsing default configuration instead.`);
+        
+        // Fall back to demo defaults
+        addCategory('', 4);
+        addCategory('', 4);
+        setBadgeCounts();
+      }
+    }
+
+    // Generate shareable URL with current form state
+    function generateShareUrl() {
+      try {
+        const cats = readCategories();
+        const players = readPlayersFromGrid();
+        
+        if (!cats.length) {
+          alert('Please add at least one category before sharing.');
+          return;
+        }
+        
+        if (!players.ok) {
+          alert(`Cannot share: ${players.reason}`);
+          return;
+        }
+        
+        // Build the data string in the format: categories|challengeCounts|players|player1ranks|player2ranks|...
+        const categories = cats.map(c => c.name).join(',');
+        const challengeCounts = cats.map(c => c.count).join(',');
+        const playerNames = players.players.map(p => p.name).join(',');
+        
+        const rankSections = players.players.map(player => {
+          return cats.map(cat => player.ranks[cat.name]).join(',');
+        });
+        
+        const dataString = [categories, challengeCounts, playerNames, ...rankSections].join('|');
+        
+        // Encode as base64
+        const encodedData = btoa(dataString);
+        
+        // Generate URL
+        const baseUrl = window.location.origin + window.location.pathname;
+        const shareUrl = `${baseUrl}?data=${encodedData}`;
+        
+        // Copy to clipboard
+        navigator.clipboard.writeText(shareUrl).then(() => {
+          $$('#shareStatus').textContent = 'URL copied to clipboard!';
+          $$('#shareStatus').style.color = 'var(--accent)';
+          setTimeout(() => {
+            $$('#shareStatus').textContent = '';
+          }, 3000);
+        }).catch(() => {
+          // Fallback: show URL in a prompt
+          prompt('Share this URL:', shareUrl);
+          $$('#shareStatus').textContent = 'URL generated!';
+          $$('#shareStatus').style.color = 'var(--accent)';
+          setTimeout(() => {
+            $$('#shareStatus').textContent = '';
+          }, 3000);
+        });
+        
+      } catch (error) {
+        console.error('Error generating share URL:', error);
+        $$('#shareStatus').textContent = 'Error generating URL';
+        $$('#shareStatus').style.color = 'var(--danger)';
+        setTimeout(() => {
+          $$('#shareStatus').textContent = '';
+        }, 3000);
+      }
+    }
+
+    // Initialize with URL data or defaults
+    parseUrlData();
   </script>
 </body>
 </html>
